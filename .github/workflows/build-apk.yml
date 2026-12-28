@@ -45,6 +45,9 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      - name: Check dependencies
+        run: ./gradlew --no-daemon dependencies --configuration debugCompileClasspath --refresh-dependencies 2>&1 | grep -i 'compose\|Unresolved\|Could not' | head -50
+
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug --stacktrace --refresh-dependencies
 
