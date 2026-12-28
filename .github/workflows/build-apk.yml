@@ -46,22 +46,17 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      - name: Check dependencies
-        run: ./gradlew --no-daemon app:dependencies --configuration debugCompileClasspath --refresh-dependencies > /tmp/deps.log 2>&1; tail -20 /tmp/deps.log || true
-
       - name: Build debug APK
-        run: |
-          set +e
-          ./gradlew --no-daemon assembleDebug --stacktrace > build.log 2>&1
-          STATUS=$?
-          echo "=== BUILD STATUS: $STATUS ==="
-          if [ $STATUS -ne 0 ]; then
-            echo "=== LAST 60 LINES ==="
-            tail -60 build.log
-            echo "=== ERROR LINES ==="
-            grep -n -i "error\|exception\|unresolved\|cannot\|failed" build.log | head -80
-          fi
-          exit $STATUS
+        run: ./gradlew --no-daemon assembleDebug --stacktrace > build.log 2>&1; STATUS=$?; echo "=== BUILD STATUS: $STATUS ==="; exit $STATUS
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: build.log
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: Prepare debug artifact
         run: |
