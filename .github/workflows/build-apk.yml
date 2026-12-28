@@ -50,7 +50,16 @@ jobs:
         run: ./gradlew --no-daemon app:dependencies --configuration debugCompileClasspath --refresh-dependencies 2>&1 | head -120 || true
 
       - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug --stacktrace --info --refresh-dependencies
+        run: |
+          set +e
+          ./gradlew --no-daemon assembleDebug --stacktrace 2>&1 | tee build.log
+          STATUS=${PIPESTATUS[0]}
+          echo "=== BUILD STATUS: $STATUS ==="
+          if [ $STATUS -ne 0 ]; then
+            echo "=== ERROR LINES ==="
+            grep -n -i "error\|exception\|unresolved\|cannot\|failed" build.log | head -80
+          fi
+          exit $STATUS
 
       - name: Prepare debug artifact
         run: |
