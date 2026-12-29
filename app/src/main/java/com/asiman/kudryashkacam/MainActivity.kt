@@ -203,7 +203,7 @@ private fun KudryashkaRoot() {
         CameraEngine(
             context = activity.applicationContext,
             lifecycleOwner = lifecycleOwner,
-            glPreview = GlCameraPreview(activity.applicationContext)
+            glPreview = GlCameraPreview(activity)
         )
     }
     DisposableEffect(engine) {
