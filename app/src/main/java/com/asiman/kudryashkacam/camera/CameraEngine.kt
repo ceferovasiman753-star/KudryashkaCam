@@ -178,6 +178,9 @@ class CameraEngine(
 
     private var currentDigitalZoom = 1f
     private var currentCameraZoom = 1f
+    private var cameraZoomApplied = false
+    private var lastExposureIndex: Int? = null
+    private var pendingKey: BindKey? = null
 
     private var recordingObj: Recording? = null
     private var videoOutFile: File? = null
@@ -196,6 +199,9 @@ class CameraEngine(
         bindRequestId++
         bindJob?.cancel()
         bindJob = null
+        pendingKey = null
+        cameraZoomApplied = false
+        lastExposureIndex = null
         zoomAnimJob?.cancel()
         ring.stop()
         stopVideoRecording()
@@ -238,7 +244,10 @@ class CameraEngine(
             lens = requestedLens
         )
         if (force || !isBound || key != boundKey) {
-            scheduleBind(settings, requestedLens)
+            // Never restart a bind that is already running for the same configuration.
+            // Each restart unbinds and reopens the camera, which stalls the preview.
+            val inFlight = !force && bindJob?.isActive == true && pendingKey == key
+            if (!inFlight) scheduleBind(settings, requestedLens, key)
         } else {
             applyControls(settings)
             applyZoom(settings.zoom, animate = false)
@@ -333,7 +342,8 @@ class CameraEngine(
         return if (settings.zoom < 0.999f && !wideSupportsHalf && ultraWideAvailable) LensChoice.ULTRAWIDE else LensChoice.WIDE
     }
 
-    private fun scheduleBind(settings: AppSettings, lens: LensChoice) {
+    private fun scheduleBind(settings: AppSettings, lens: LensChoice, key: BindKey) {
+        pendingKey = key
         bindRequestId++
         val request = bindRequestId
         bindJob?.cancel()
@@ -345,6 +355,7 @@ class CameraEngine(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
+                    if (request == bindRequestId) pendingKey = null
                     isBound = false
                     boundKey = null
                     camera = null
@@ -380,6 +391,9 @@ class CameraEngine(
         detachZoomObserver()
         runCatching { p.unbindAll() }
         isBound = false
+        cameraZoomApplied = false
+        lastExposureIndex = null
+        currentCameraZoom = 1f
         preview = null
         imageCapture = null
         videoCapture = null
@@ -520,6 +534,7 @@ class CameraEngine(
         )
         boundLens = lens
         isBound = true
+        pendingKey = null
 
         val zs0 = runCatching { boundCamera.cameraInfo.zoomState.value }.getOrNull()
         val ev = exposureRange(selectedInfo)
@@ -555,6 +570,12 @@ class CameraEngine(
                 wideSupportsHalf = true
             }
             val cap = _caps.value
+            val rangeChanged = abs(state.minZoomRatio - cap.minZoom) > 1e-4f ||
+                abs(state.maxZoomRatio - cap.maxZoom) > 1e-4f
+            // A zoom change caused by our own setZoomRatio() call must not send another
+            // camera request; otherwise the observer and the camera spin in a loop that
+            // floods the main thread and stalls the preview stream.
+            if (!rangeChanged) return@Observer
             val half = latestSettings.facing == CameraFacing.BACK && (wideSupportsHalf || ultraWideAvailable || state.minZoomRatio <= 0.55f)
             val updated = cap.copy(
                 minZoom = state.minZoomRatio,
@@ -657,8 +678,12 @@ class CameraEngine(
         val cap = _caps.value
         val map = computeZoomMapping(target, cap, boundLens)
         val cam = camera ?: return
-        runCatching { cam.cameraControl.setZoomRatio(map.cameraZoom) }
-        currentCameraZoom = map.cameraZoom
+        val zoomDelta = abs(map.cameraZoom - currentCameraZoom)
+        if (!cameraZoomApplied || zoomDelta > 0.002f * maxOf(1f, currentCameraZoom)) {
+            cameraZoomApplied = true
+            currentCameraZoom = map.cameraZoom
+            runCatching { cam.cameraControl.setZoomRatio(map.cameraZoom) }
+        }
         zoomAnimJob?.cancel()
         val fromDigital = currentDigitalZoom
         val toDigital = map.digitalZoom.coerceAtLeast(1f)
@@ -722,13 +747,18 @@ class CameraEngine(
         if (c2 != null) {
             val cap = _caps.value
             val idx = exposureIndex(settings.exposureComp, cap)
-            scope.launch {
-                runCatching {
-                    c2.setCaptureRequestOptions(
-                        CaptureRequestOptions.Builder()
-                            .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, idx)
-                            .build()
-                    ).await()
+            // Send the AE compensation only when it really changes. A repeated session
+            // update makes CameraX repost its zoom state on every configure() call.
+            if (lastExposureIndex != idx) {
+                lastExposureIndex = idx
+                scope.launch {
+                    runCatching {
+                        c2.setCaptureRequestOptions(
+                            CaptureRequestOptions.Builder()
+                                .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, idx)
+                                .build()
+                        ).await()
+                    }
                 }
             }
         }
@@ -746,6 +776,7 @@ class CameraEngine(
         val options = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, index)
             .build()
+        lastExposureIndex = index
         runCatching { c2.setCaptureRequestOptions(options).await() }
     }
 
