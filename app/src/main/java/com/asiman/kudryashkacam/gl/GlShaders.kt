@@ -159,6 +159,7 @@ void main() {
 """
 
     val EXTERNAL_FRAGMENT_SHADER: String = """#version 300 es
+#define USE_OES 1
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
 precision highp sampler3D;
