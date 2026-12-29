@@ -180,6 +180,7 @@ class GlCameraPreview(context: Context) : GLSurfaceView(context), GLSurfaceView.
             lutKey = "__reset__"
         } catch (e: Exception) {
             glReady.set(false)
+            android.util.Log.e("KudryashkaGl", "Preview shader setup failed", e)
         }
         requestRender()
     }
